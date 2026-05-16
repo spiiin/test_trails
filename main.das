@@ -13,6 +13,19 @@ let accelerationBackward = 1.
 let deceleration = 0.5
 let angularVel = PI
 
+let TRAIL_GHOST_COUNT = 32
+let TRAIL_LIFETIME = 0.45f
+let TRAIL_SPAWN_INTERVAL = 0.025f
+let TRAIL_MIN_MOVE = 0.04f
+
+var trailGhostNodes : array<NodeId>
+var trailGhostAges : array<float>
+var trailGhostActive : array<bool>
+var trailSpawnTimer = 0.
+var lastTrailSpawnPos = float2(0)
+var prevTrianglePos = float2(0)
+var prevTriangleAngle = PI * 0.5
+
 
 def init_input() {
     add_and_activate_action_set("input", {
@@ -52,6 +65,78 @@ def update_input() {
 
     let dAngle = angularVel * dt
     triangleAngle -= get_action_axis("rotation") * dAngle
+}
+
+
+def init_trail_pool(meshId : MeshId; materialId : MaterialId) {
+    for (i in range(TRAIL_GHOST_COUNT)) {
+        let ghostNode = create_node(NodeData(name = "trail_{i}", scale = float3(0.5)))
+        add_component(ghostNode, new Mesh(
+            meshId = meshId,
+            materialId = materialId,
+            visibility = MeshVisibility.Camera0
+        ))
+        ghostNode.isActive = false
+        push(trailGhostNodes, ghostNode)
+        push(trailGhostAges, 0.)
+        push(trailGhostActive, false)
+    }
+}
+
+
+def spawn_trail_ghost(pos : float2; angle : float) {
+    var slotIdx = -1
+    var oldestAge = -1.
+    for (i in range(TRAIL_GHOST_COUNT)) {
+        if (!trailGhostActive[i]) {
+            slotIdx = i
+            break
+        }
+        if (trailGhostAges[i] > oldestAge) {
+            oldestAge = trailGhostAges[i]
+            slotIdx = i
+        }
+    }
+    if (slotIdx < 0) {
+        return
+    }
+
+    trailGhostActive[slotIdx] = true
+    trailGhostAges[slotIdx] = 0.
+    let ghostNode = trailGhostNodes[slotIdx]
+    ghostNode.isActive = true
+    ghostNode.localPosition = float3(pos, 0.)
+    ghostNode.localRotation = quat4(FORWARD, angle - PI * 0.5)
+    ghostNode?.Mesh.color = float4(1, 1, 1, 1)
+}
+
+
+def update_trail(dt : float) {
+    let moving = length_sq(speed) > 0.01
+    if (moving) {
+        trailSpawnTimer += dt
+        let movedFromLastSpawn = length_sq(trianglePos - lastTrailSpawnPos) >= TRAIL_MIN_MOVE * TRAIL_MIN_MOVE
+        if (trailSpawnTimer >= TRAIL_SPAWN_INTERVAL && movedFromLastSpawn) {
+            spawn_trail_ghost(prevTrianglePos, prevTriangleAngle)
+            lastTrailSpawnPos = trianglePos
+            trailSpawnTimer = 0.
+        }
+    }
+
+    for (i in range(TRAIL_GHOST_COUNT)) {
+        if (!trailGhostActive[i]) {
+            continue
+        }
+        trailGhostAges[i] += dt
+        let lifeT = trailGhostAges[i] / TRAIL_LIFETIME
+        if (lifeT >= 1.) {
+            trailGhostActive[i] = false
+            trailGhostNodes[i].isActive = false
+        } else {
+            let alpha = 1. - lifeT
+            trailGhostNodes[i]?.Mesh.color = float4(1, 1, 1, alpha)
+        }
+    }
 }
 
 
@@ -106,6 +191,11 @@ def on_initialize() {
     ))
 
     setup_render_to_texture(sceneCameraNode)
+    init_trail_pool(quadMesh, triangleMaterial)
+
+    prevTrianglePos = trianglePos
+    prevTriangleAngle = triangleAngle
+    lastTrailSpawnPos = trianglePos
 
     init_input()
 }
@@ -114,6 +204,11 @@ def on_initialize() {
 [export]
 def on_update() {
     update_input()
+    update_trail(get_delta_time())
+
     triangleNode.localPosition = float3(trianglePos, 0.)
     triangleNode.localRotation = quat4(FORWARD, triangleAngle - PI * 0.5)
+
+    prevTrianglePos = trianglePos
+    prevTriangleAngle = triangleAngle
 }
