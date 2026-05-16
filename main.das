@@ -25,7 +25,9 @@ let TRAIL_GHOST_COUNT = 32
 let TRAIL_LIFETIME = 0.45f
 let TRAIL_SPAWN_INTERVAL = 0.025f
 let TRAIL_MIN_MOVE = 0.04f
-let TRAIL_RT_FADE = 0.88f
+let TRAIL_RT_FADE = 0.92f
+let TRAIL_FEEDBACK_RENDER_ORDER = -100
+let TRAIL_TRIANGLE_RENDER_ORDER = 100
 
 var trailMode = TrailMode.GhostCopies
 var trailRtA : TextureId
@@ -45,8 +47,19 @@ var prevTriangleAngle = PI * 0.5
 def get_scene_quad_scale() : float3 {
     let res = get_resolution()
     let aspect = (res.y > 0 ? float(res.x) / float(res.y) : 1.)
-    let height = sceneOrthoSize * 2.
-    return float3(height * aspect, height, 1.)
+    // QUAD_MESH is 2x2 units; orthographicSize is half of the visible height
+    return float3(sceneOrthoSize * aspect, sceneOrthoSize, 1.)
+}
+
+
+def make_feedback_material(diffuseTex : TextureId) : MaterialImport {
+    return MaterialImport(
+        shaderName = "standard_unlit_shader",
+        diffuse = diffuseTex,
+        transparencyMode = TransparencyMode.Translucent,
+        faceCullMode = FaceCullMode.None,
+        properties = MaterialProperties("renderOrder", TRAIL_FEEDBACK_RENDER_ORDER)
+    )
 }
 
 
@@ -57,16 +70,6 @@ def get_trail_rt_read() : TextureId {
 
 def get_trail_rt_write() : TextureId {
     return trailRtWriteIsA ? trailRtA : trailRtB
-}
-
-
-def make_feedback_material(diffuseTex : TextureId) : MaterialImport {
-    return MaterialImport(
-        shaderName = "standard_unlit_shader",
-        diffuse = diffuseTex,
-        transparencyMode = TransparencyMode.Translucent,
-        faceCullMode = FaceCullMode.None
-    )
 }
 
 
@@ -196,6 +199,7 @@ def update_ghost_trail(dt : float) {
 def setup_rt_trail_render() {
     let rtWrite = get_trail_rt_write()
     update_material(feedbackMaterialId, make_feedback_material(get_trail_rt_read()))
+    feedbackQuadNode.localScale = get_scene_quad_scale()
     feedbackQuadNode?.Mesh.color = float4(1, 1, 1, TRAIL_RT_FADE)
 
     get_component(sceneCameraNode) $(var sceneCamComp : Camera?) {
@@ -292,7 +296,7 @@ def setup_feedback_quad() {
     )
     feedbackQuadNode = create_node(NodeData(
         name = "trail_feedback_quad",
-        position = float3(0, 0, -0.01),
+        position = float3(0, 0, -1.0),
         scale = get_scene_quad_scale()
     ))
     add_component(feedbackQuadNode, new Mesh(
@@ -309,19 +313,6 @@ def on_initialize() {
     show_mouse_cursor(true)
 
     let quadMesh = QUAD_MESH_ID
-    triangleNode = create_node(NodeData(name = "triangle", position = ZERO, scale = float3(0.5)))
-    let triangleTexture = request_texture("assets/basic_triangle.png")
-    let triangleMaterial = create_material(MaterialImport(
-        shaderName = "standard_unlit_shader",
-        diffuse = triangleTexture,
-        transparencyMode = TransparencyMode.Translucent,
-        faceCullMode = FaceCullMode.None
-    ))
-    add_component(triangleNode, new Mesh(
-        meshId = quadMesh,
-        materialId = triangleMaterial,
-        visibility = MeshVisibility.Camera0
-    ))
 
     sceneCameraNode = create_node(NodeData(name = "scene_camera", position = float3(0, 0, -5)))
     add_component(sceneCameraNode, new Camera(
@@ -333,6 +324,22 @@ def on_initialize() {
 
     setup_render_to_texture(sceneCameraNode)
     setup_feedback_quad()
+
+    let triangleTexture = request_texture("assets/basic_triangle.png")
+    let triangleMaterial = create_material(MaterialImport(
+        shaderName = "standard_unlit_shader",
+        diffuse = triangleTexture,
+        transparencyMode = TransparencyMode.Translucent,
+        faceCullMode = FaceCullMode.None,
+        properties = MaterialProperties("renderOrder", TRAIL_TRIANGLE_RENDER_ORDER)
+    ))
+    triangleNode = create_node(NodeData(name = "triangle", position = float3(0, 0, 0.1), scale = float3(0.5)))
+    add_component(triangleNode, new Mesh(
+        meshId = quadMesh,
+        materialId = triangleMaterial,
+        visibility = MeshVisibility.Camera0
+    ))
+
     init_trail_pool(quadMesh, triangleMaterial)
 
     prevTrianglePos = trianglePos
@@ -348,14 +355,16 @@ def on_initialize() {
 def on_update() {
     update_input()
 
-    if (trailMode == TrailMode.RenderTargetAccum) {
-        setup_rt_trail_render()
-    } elif (trailMode == TrailMode.GhostCopies) {
+    if (trailMode == TrailMode.GhostCopies) {
         update_ghost_trail(get_delta_time())
     }
 
-    triangleNode.localPosition = float3(trianglePos, 0.)
+    triangleNode.localPosition = float3(trianglePos, 0.1)
     triangleNode.localRotation = quat4(FORWARD, triangleAngle - PI * 0.5)
+    if (trailMode == TrailMode.RenderTargetAccum) {
+        triangleNode?.Mesh.color = float4(1, 1, 1, 1)
+        setup_rt_trail_render()
+    }
 
     prevTrianglePos = trianglePos
     prevTriangleAngle = triangleAngle
