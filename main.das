@@ -69,9 +69,12 @@ def setup_render_to_texture(sceneCam : NodeId) {
 
     let uiCanvas = create_node(NodeData(name = "display_canvas"))
     add_component(uiCanvas, new UICanvas(screenMode = ScreenMode.Fullscreen, size = float2(res)))
+    uiCanvas?.UIFrame.size = float2(res)
 
     let blitNode = create_node(NodeData(name = "scene_blit", parent = uiCanvas))
     add_component(blitNode, new UIImage(textureId = sceneRt, size = float2(res)))
+    add_anchor(blitNode, MIDDLE_CENTER_ANCHOR)
+    set_frame_pivot(blitNode, float2(0.5, 0.5))
 
     let displayCam = create_node(NodeData(name = "display_camera"))
     add_component(displayCam, new Camera(layerIdx = 1))
